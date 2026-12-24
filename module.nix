@@ -33,10 +33,11 @@ in
       type = lib.types.bool;
       default = false;
       description = ''
-        Let the driver replace the pairing key stored in the sensor when it
-        cannot read a usable one. This is irreversible and can break Windows
-        Hello. Turn it on for the first start only if the journal says it is
-        needed, then turn it off again.
+        Let the driver write its own pairing key to the sensor when it cannot
+        read a usable one. The previous key cannot be read back first, but
+        the sensor's Windows pairing record is preserved, and the Windows
+        driver writes its own key again when it next runs. Needed for the
+        first start, and again after each Windows boot.
       '';
     };
 

@@ -2,10 +2,12 @@
 
 NixOS module for the Goodix 27c6:5125 fingerprint reader. It packages
 [Rockytkg/goodix-linux-27c6-5125](https://github.com/Rockytkg/goodix-linux-27c6-5125)
-at a pinned commit, with two safety changes:
+at a pinned commit, with these safety changes:
 
 - The vendor firmware is removed, so the driver cannot erase or flash the sensor.
-- The driver will not overwrite the sensor's pairing key unless you allow it.
+- The driver will not overwrite the sensor's pairing key unless you allow it. When
+  you do, it writes at most once per fprintd start, keeps the sensor's Windows
+  pairing record unchanged, and backs that record up first.
 
 ## Use
 
@@ -31,9 +33,10 @@ While enabled, fprintd supports only this reader.
 
 1. `nixos-rebuild test`, then `fprintd-enroll` (15 to 30 presses; move the finger slightly each time).
 2. `journalctl -b -u fprintd` shows the firmware version and any refusal.
-3. If it says "refusing to overwrite", the existing key could not be read. Setting
-   `allowPairingKeyWrite = true` replaces it. This cannot be undone and can break
-   Windows Hello. Set it back to `false` after a successful start.
+3. If it says "refusing to overwrite", set `allowPairingKeyWrite = true`, rebuild and
+   enroll again. The journal should say "new pairing key written and confirmed by the
+   sensor". Then set it back to `false`. Windows writes its own key when it runs, so
+   on a dual-boot machine the option is needed again after each Windows boot.
 4. Run `fprintd-verify` with the enrolled finger, then try at least 20 presses with
    other fingers. None should match.
 5. Add services to `pamServices`, for example `[ "swaylock" ]`.
@@ -41,7 +44,7 @@ While enabled, fprintd supports only this reader.
 GDM and KDE's lock screen use their own fingerprint PAM services, which NixOS
 turns on with fprintd whatever `pamServices` says.
 
-`/var/lib/fprint` holds the pairing key and fingerprint templates. Keep it out of
+`/var/lib/fprint` holds the pairing key, the Windows record backup and fingerprint templates. Keep it out of
 shared backups.
 
 ## Update

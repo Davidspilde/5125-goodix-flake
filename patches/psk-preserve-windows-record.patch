@@ -1,0 +1,127 @@
+--- a/src/goodix_init.c
++++ b/src/goodix_init.c
+@@ -362,29 +362,39 @@
+                     "in the sensor without GOODIX_ALLOW_PSK_WRITE=1", r);
+             return -1;
+         }
++        /* One write per fprintd process: gx_device_init() retries. */
++        static bool wrote;
++        if (wrote) {
++            fp_warn("pairing key write was already attempted; restart fprintd to retry");
++            return -1;
++        }
+         fp_dbg("PSK invalid (%d), writing new PSK", r);
+         uint8_t new_psk[32];
++        size_t got = 0;
+         FILE *ur = fopen("/dev/urandom", "rb");
+         if (ur) {
+-            size_t got = fread(new_psk, 1, 32, ur);
++            got = fread(new_psk, 1, 32, ur);
+             fclose(ur);
+-            if (got == 32) {
+-                r = gx_psk_write_to_mcu(d, new_psk);
+-                if (r == 0) {
+-                    fp_dbg("PSK written, persist + verify");
+-                    gx_psk_store_save(new_psk, 32);
+-                    /* don't re-read: local store already holds the PSK;
+-                     * verify via MCU hash (0xBB020003) instead. */
+-                    memcpy(d->psk, new_psk, 32);
+-                    d->psk_len = 32;
+-                    d->have_psk = true;
+-                    r = 0;
+-                    gx_psk_verify_mcu_hash(d);
+-                } else {
+-                    fp_warn("PSK write failed (%d)", r);
+-                }
+-            }
+         }
++        /* Store the key first so that an interruption cannot lose it. */
++        if (got != 32 || gx_psk_store_save(new_psk, 32) != 0) {
++            fp_warn("cannot create or store a pairing key; nothing was written");
++            return -1;
++        }
++        wrote = true;
++        r = gx_psk_write_to_mcu(d, new_psk);
++        if (r != 0) {
++            fp_warn("PSK write failed (%d)", r);
++            return -1;
++        }
++        memcpy(d->psk, new_psk, 32);
++        d->psk_len = 32;
++        r = gx_psk_verify_mcu_hash(d);
++        if (r != 0) {
++            fp_warn("pairing key written but the sensor does not confirm it (%d)", r);
++            return -1;
++        }
++        g_message("new pairing key written and confirmed by the sensor");
+     }
+     d->have_psk = (r == 0);
+ 
+--- a/src/goodix_psk.c
++++ b/src/goodix_psk.c
+@@ -11,6 +11,7 @@
+  * 总是等于 MCU 端对存储 blob 的哈希。
+  */
+ #include <string.h>
++#include <unistd.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <errno.h>
+@@ -245,24 +246,48 @@
+ {
+     uint8_t wb[MAX_FRAME];
+     uint32_t wb_len = 0;
+-    uint8_t tlv[32 + 64 + 8 + 4 + MAX_FRAME];
++    uint8_t tlv[8 + 332 + 8 + MAX_FRAME];
++    uint8_t rec[1024];
++    uint16_t rec_len = sizeof(rec);
+     uint32_t o = 0;
++    uint32_t rec_type, rec_data;
++    char path[600];
++    const char *dir = gx_state_dir();
+     int r;
+ 
++    /* E0 rewrites both records. BB010002 is the DPAPI-sealed copy that the
++     * Windows driver uses: write it back unchanged, as Windows itself and
++     * sorguido/goodix-27c6-5125 do, and refuse to write if it is not the
++     * expected 332-byte record. */
++    r = gx_mcu_read(d, GF_DT_PSK_DATA, rec, &rec_len);
++    if (r < 0 || rec_len < 8 + 332) {
++        fp_warn("cannot read the Windows pairing record (%d, %u B); "
++                "nothing was written", r, r < 0 ? 0 : rec_len);
++        return -7;
++    }
++    memcpy(&rec_type, rec, 4);
++    memcpy(&rec_data, rec + 4, 4);
++    if (rec_type != GF_DT_PSK_DATA || rec_data != 332) {
++        fp_warn("unexpected Windows pairing record (type 0x%08X, %u B); "
++                "nothing was written", rec_type, rec_data);
++        return -7;
++    }
++    if (!dir)
++        return -7;
++    snprintf(path, sizeof(path), "%s/windows-record.bin", dir);
++    if (access(path, F_OK) != 0 && gx_state_write(path, rec + 8, 332)) {
++        fp_warn("cannot back up the Windows pairing record; nothing was written");
++        return -7;
++    }
++
+     r = gx_wb_encrypt(psk, 32, wb, &wb_len);
+     if (r < 0) {
+         fp_dbg("WB encrypt failed (%d)", r);
+         return r;
+     }
+ 
+-    /* [0xBB010002][len][seal 64][entropy 8] */
+-    uint32_t dt1 = 0xBB010002;
+-    uint32_t len1 = 64 + 8;
+-    memcpy(tlv + o, &dt1, 4); o += 4;
+-    memcpy(tlv + o, &len1, 4); o += 4;
+-    memset(tlv + o, 0x5A, 64); o += 64;      /* dummy DPAPI seal */
+-    for (int i = 0; i < 8; i++)              /* entropy (random-ish) */
+-        tlv[o++] = (uint8_t)(i * 7 + 1);
++    /* [0xBB010002][332][record, unchanged] */
++    memcpy(tlv + o, rec, 8 + 332); o += 8 + 332;
+ 
+     /* [0xBB010003][wb_len][wb] */
+     uint32_t dt2 = 0xBB010003;

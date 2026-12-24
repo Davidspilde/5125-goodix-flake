@@ -25,7 +25,10 @@ stdenv.mkDerivation {
     hash = "sha256-DbwkmP0rpxnbaAwqh2LgFbxOdCvd6ogm16MBwxMLtsU=";
   };
 
-  patches = [ ./patches/psk-write-opt-in.patch ];
+  patches = [
+    ./patches/psk-write-opt-in.patch
+    ./patches/psk-preserve-windows-record.patch
+  ];
 
   # Without this header the driver compiles out its erase/flash code and only
   # compares firmware versions (see src/goodix_fwupdate.c).
