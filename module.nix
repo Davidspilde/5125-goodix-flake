@@ -76,5 +76,8 @@ in
     services.udev.extraRules = ''
       ACTION=="add|change", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="27c6", ATTR{idProduct}=="5125", TEST=="power/control", ATTR{power/control}="on"
     '';
+    powerManagement.resumeCommands = ''
+      ${config.systemd.package}/bin/systemctl --no-block try-restart fprintd.service
+    '';
   };
 }
