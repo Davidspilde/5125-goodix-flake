@@ -1,0 +1,17 @@
+--- a/src/goodix_init.c
++++ b/src/goodix_init.c
+@@ -354,6 +354,14 @@
+     if (r == 0) {
+         fp_dbg("PSK valid, no update needed");
+     } else {
++        /* Overwriting the sensor's pairing key is irreversible and breaks
++         * the Windows Hello pairing, so require an explicit opt-in. */
++        const char *allow = getenv("GOODIX_ALLOW_PSK_WRITE");
++        if (!allow || strcmp(allow, "1") != 0) {
++            fp_warn("no usable pairing key (%d); refusing to overwrite the one "
++                    "in the sensor without GOODIX_ALLOW_PSK_WRITE=1", r);
++            return -1;
++        }
+         fp_dbg("PSK invalid (%d), writing new PSK", r);
+         uint8_t new_psk[32];
+         FILE *ur = fopen("/dev/urandom", "rb");
